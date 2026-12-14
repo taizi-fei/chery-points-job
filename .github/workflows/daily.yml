@@ -1,0 +1,67 @@
+name: 奇瑞签到
+
+on:
+  schedule:
+    # 每天北京时间 8:00 / 12:00（UTC 00:00 / 04:00）
+    - cron: "0 0,4 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests cryptography pycryptodome
+
+      - name: Cache session
+        uses: actions/cache@v4
+        with:
+          path: .session
+          key: chery-session-${{ secrets.CHERY_PHONE }}
+          restore-keys: chery-session-
+
+      - name: Restore session
+        run: |
+          if [ -f .session/session.json ]; then
+            echo "CHERY_SESSION=$(cat .session/session.json)" >> "$GITHUB_ENV"
+            echo "已恢复会话"
+          else
+            echo "无会话缓存，将用密码登录"
+          fi
+
+      - name: Sign in
+        id: signin
+        env:
+          CHERY_PHONE: ${{ secrets.CHERY_PHONE }}
+          CHERY_PASSWORD: ${{ secrets.CHERY_PASSWORD }}
+          CHERY_DEVICE_ID: ${{ secrets.CHERY_DEVICE_ID }}
+        run: |
+          set +e
+          python services/daily.py > out.txt 2>&1
+          echo "exit=$?" >> "$GITHUB_OUTPUT"
+          cat out.txt
+          # 保存会话
+          mkdir -p .session
+          sed -n '/SESSION_BEGIN/,/SESSION_END/p' out.txt | sed '1d;$d' > .session/session.json || true
+          if [ -s .session/session.json ]; then echo "会话已保存"; else rm -f .session/session.json; fi
+
+      - name: Report
+        if: always()
+        run: |
+          if [ "${{ steps.signin.outputs.exit }}" != "0" ]; then
+            echo "::error::签到未成功，请看上方日志"
+            exit 1
+          fi
