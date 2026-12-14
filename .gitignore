@@ -1,0 +1,20 @@
+# 登录态与运行数据（含 token，绝不能提交）
+data/
+*.session
+session.json
+config.json
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# 系统/编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
