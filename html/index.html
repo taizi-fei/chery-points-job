@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>奇瑞签到 · SDK版</title>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--pri:#0a6cff;--ok:#16a34a;--warn:#f59e0b;--err:#dc2626;--txt:#1f2937;--sub:#6b7280;--bd:#e5e7eb}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1420;--card:#182031;--bd:#2b3547;--txt:#e5e7eb;--sub:#9ca3af}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif;font-size:14px;line-height:1.6}
+.wrap{max-width:820px;margin:0 auto;padding:20px 16px 60px}h1{font-size:22px;margin:0 0 4px}.sub{color:var(--sub);margin-bottom:18px;font-size:13px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:18px;margin-bottom:16px}h2{font-size:15px;margin:0 0 14px}
+label{display:block;color:var(--sub);font-size:12px;margin:10px 0 4px}
+input{width:100%;padding:10px 12px;border:1px solid var(--bd);border-radius:9px;background:var(--bg);color:var(--txt);font-size:14px}input:focus{border-color:var(--pri);outline:none}
+button{border:0;border-radius:9px;padding:10px 16px;font-size:14px;cursor:pointer;font-weight:600}.btn{background:var(--pri);color:#fff}.btn.ok{background:var(--ok);color:#fff}.btn.ghost{background:var(--bg);color:var(--txt);border:1px solid var(--bd)}
+button:disabled{opacity:.55;cursor:not-allowed}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.stat{display:flex;gap:12px;flex-wrap:wrap}.stat .box{flex:1;min-width:120px;background:var(--bg);border-radius:10px;padding:12px}.stat .k{color:var(--sub);font-size:12px}.stat .v{font-size:17px;font-weight:700;margin-top:4px}
+pre{background:#0b1020;color:#c8d3f5;border-radius:10px;padding:14px;max-height:360px;overflow:auto;font-size:12px;white-space:pre-wrap;word-break:break-all}
+.msg{margin-bottom:14px;padding:10px 12px;border-radius:8px;font-size:13px;display:none}.msg.show{display:block}.msg.ok{background:rgba(22,163,74,.13);color:var(--ok)}.msg.err{background:rgba(220,38,38,.12);color:var(--err)}
+.note{background:rgba(10,108,255,.08);border:1px solid rgba(10,108,255,.25);border-radius:9px;padding:12px;font-size:13px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--bd);border-top-color:var(--pri);border-radius:50%;animation:sp .8s linear infinite;vertical-align:middle}@keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>🚗 奇瑞签到 <span style="font-size:12px;color:var(--sub)">官方SDK版 · 登录一次长期有效</span></h1>
+<div class="sub">飞牛本机运行 · 官方 SDK 自动 refresh 保活 · 无需抓包</div>
+<div id="msg" class="msg"></div>
+
+<div class="card">
+<h2>运行状态</h2>
+<div class="stat">
+<div class="box"><div class="k">登录状态</div><div class="v" id="login">-</div></div>
+<div class="box"><div class="k">当前积分</div><div class="v" id="points" style="color:var(--pri)">-</div></div>
+<div class="box"><div class="k">Token</div><div class="v" id="tok" style="font-size:13px">-</div></div>
+<div class="box"><div class="k">自动续期</div><div class="v" id="rt" style="font-size:13px">-</div></div>
+</div>
+<div class="stat" style="margin-top:12px">
+<div class="box"><div class="k">上次运行</div><div class="v" id="last" style="font-size:13px">-</div></div>
+<div class="box" style="flex:2"><div class="k">上次结果</div><div class="v" id="result" style="font-size:13px">-</div></div>
+</div>
+<div class="btns">
+<button class="btn ok" id="btnSign" onclick="sign(false)">▶ 立即签到</button>
+<button class="btn ghost" id="btnForce" onclick="sign(true)">↻ 强制重签</button>
+<button class="btn ghost" onclick="clickRefresh()">🔄 刷新</button>
+<button class="btn ghost" onclick="logout()">🚪 退出登录</button>
+</div>
+</div>
+
+<div class="card">
+<h2>登录（一次即可，之后 SDK 自动保活）</h2>
+<div class="note">输入<b>奇瑞App的登录手机号和密码</b> → 点「登录」。密码登录无需短信、无需滑块。<b>只需登录这一次</b>，以后每天自动签到分享。密码只用于本地登录，不写入配置文件。</div>
+<label>手机号</label><input id="phone" placeholder="11位手机号">
+<label>奇瑞App登录密码</label><input id="password" type="password" placeholder="奇瑞App的登录密码">
+<div class="btns"><button class="btn" onclick="login()">🔑 登录（一次即可）</button></div>
+</div>
+
+<div class="card">
+<h2>定时设置</h2>
+<label>cron：分 时 日 月 周</label><input id="sc" placeholder="0 8,12 * * *">
+<label style="margin-top:12px"><input type="checkbox" id="en" style="width:auto;margin-right:6px">启用定时签到</label>
+<div class="btns"><button class="btn" onclick="saveCfg()">💾 保存</button></div>
+</div>
+
+<div class="card">
+<h2>运行日志（签到/分享/积分每步详情）</h2>
+<pre id="lg">加载中...</pre>
+<div class="btns"><button class="btn ghost" onclick="loadLog()">🔄 刷新日志</button><button class="btn ghost" onclick="clearLog()">🗑 清空</button></div>
+</div>
+</div>
+<script>
+function api(p,o){return fetch(p,o).then(r=>r.json())}
+function show(m,t){const e=document.getElementById('msg');e.textContent=m;e.className='msg show '+(t||'ok');setTimeout(()=>e.className='msg',6000)}
+function load(){api('/api/status').then(d=>{
+ const l=document.getElementById('login');l.textContent=d.logged_in?'✅ 已登录':'❌ 未登录';l.style.color=d.logged_in?'var(--ok)':'var(--err)';
+ document.getElementById('points').textContent=d.points||'-';
+ document.getElementById('tok').textContent=d.token4||'-';
+ document.getElementById('rt').textContent=d.has_refresh?'✅ 有效':'⚠ 无';
+ document.getElementById('last').textContent=d.last_run||'-';
+ document.getElementById('result').textContent=d.last_result||'-';
+ document.getElementById('sc').value=d.schedule||'';
+ document.getElementById('en').checked=!!d.enabled;
+ const busy=d.task&&d.task.running;
+ document.getElementById('btnSign').disabled=busy;document.getElementById('btnForce').disabled=busy;
+ document.getElementById('btnSign').innerHTML=busy?'<span class="spin"></span> 执行中...':'▶ 立即签到';
+ if(busy){setTimeout(load,1500)}
+});loadLog()}
+function clickRefresh(){api('/api/ui-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'刷新状态'})}).then(()=>load());show('已刷新状态')}
+function loadLog(){api('/api/log').then(d=>{const e=document.getElementById('lg');e.textContent=(d.lines||[]).join('')||'（暂无日志）';e.scrollTop=e.scrollHeight})}
+function clearLog(){api('/api/log/clear',{method:'POST'}).then(()=>{loadLog();show('已清空')})}
+function login(){const phone=document.getElementById('phone').value.trim(),password=document.getElementById('password').value.trim();if(phone.length!==11||!password){show('请填手机号和奇瑞App密码','err');return}show('登录中...','ok');api('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,password})}).then(d=>{show(d.ok?'✅ 登录成功，以后自动保活':'登录失败：'+d.msg,d.ok?'ok':'err');document.getElementById('password').value='';load()})}
+function btnLog(action){api('/api/ui-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})})}
+function sign(force){api('/api/signin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({force})}).then(d=>{show(d.ok?'✅ 任务已启动，请看下方日志':'⚠ '+d.output,d.ok?'ok':'err');setTimeout(load,500)})}
+function saveCfg(){const schedule=document.getElementById('sc').value.trim(),enabled=document.getElementById('en').checked;api('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({schedule,enabled})}).then(()=>{show('已保存');load()})}
+function logout(){if(!confirm('确定退出登录？'))return;api('/api/logout',{method:'POST'}).then(()=>{show('已退出');load()})}
+load();setInterval(loadLog,10000);
+</script>
+</body>
+</html>
