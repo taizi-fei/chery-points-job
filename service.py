@@ -57,9 +57,50 @@ def log(msg):
         _task["output"] += line + "\n"
 
 
+def notify(title, content):
+    """Webhook 通知：自动识别飞书/钉钉/企微/通用(JSON title+body)格式。"""
+    import urllib.request
+    cfg = load_cfg()
+    url = cfg.get("webhook_url", "").strip()
+    if not url:
+        return False
+    wtype = cfg.get("webhook_type", "auto")
+    # 根据 URL 自动判断类型
+    if wtype == "auto":
+        if "open.feishu.cn" in url or "feishu.cn" in url:
+            wtype = "feishu"
+        elif "oapi.dingtalk.com" in url:
+            wtype = "dingtalk"
+        elif "qyapi.weixin.qq.com" in url:
+            wtype = "wecom"
+        else:
+            wtype = "generic"
+    full = "%s\n\n%s" % (title, content)
+    if wtype == "feishu":
+        payload = {"msg_type": "text", "content": {"text": full}}
+    elif wtype == "dingtalk":
+        payload = {"msgtype": "text", "text": {"content": full}}
+    elif wtype == "wecom":
+        payload = {"msgtype": "text", "text": {"content": full}}
+    else:  # generic：飞牛系统通知 / MagicPush 等通用格式
+        payload = {"title": title, "body": content}
+    try:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(url, data=data,
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=15) as r:
+            resp = r.read().decode("utf-8", "replace")[:200]
+        log("📢 Webhook 通知已发送（%s）: %s" % (wtype, resp[:100]))
+        return True
+    except Exception as e:
+        log("⚠ Webhook 通知失败: %s" % str(e)[:150])
+        return False
+
+
 def load_cfg():
     c = {"schedule": "0 8,12 * * *", "enabled": True,
-         "last_run": "", "last_result": "", "last_sign_date": "", "points": ""}
+         "last_run": "", "last_result": "", "last_sign_date": "", "points": "",
+         "phone": "", "password": "", "webhook_url": "", "webhook_type": "auto"}
     try: c.update(json.load(open(CONFIG_FILE, encoding="utf-8")))
     except Exception: pass
     return c
@@ -74,12 +115,19 @@ def client():
 
 
 # ---------- 业务 ----------
-def do_login(phone, password):
+def do_login(phone, password, save=True):
+    """密码登录。save=True 时把账号密码保存到 config.json（供每日自动登录用）。"""
     c = client()
     c.login(phone, password)
     tok = c.session.app.get("accessToken", "")
-    log("✅ 登录成功，token=%s…，refreshToken=%s" %
-        (tok[:4], "已保存" if c.session.app.get("refreshToken") else "无"))
+    if save:
+        cfg = load_cfg()
+        cfg["phone"] = phone
+        cfg["password"] = password
+        save_cfg(cfg)
+        log("✅ 登录成功，账号密码已保存（每日自动登录用），token=%s…" % tok[:4])
+    else:
+        log("✅ 登录成功，token=%s…" % tok[:4])
     return tok[:4]
 
 
@@ -107,97 +155,125 @@ def do_tasks(force=False):
 def _do_tasks_worker(force):
     ok_all = False
     try:
+        cfg = load_cfg()
+        phone = cfg.get("phone", "")
+        password = cfg.get("password", "")
         c = client()
-        if not c.restore():
-            log("❌ 未登录，请先输入手机号+密码登录")
-            ok_all = False
-        else:
-            log("—— 开始执行任务 ——")
-            _ensure(c)
-            # 1. 查资料 + 积分
+
+        # 【每日自动登录】每次签到前用账号密码重新登录，拿全新 token，
+        # 彻底规避 token 过期 / refreshToken 一次性轮换导致的 401。
+        if phone and password:
+            masked_phone = phone[:3] + "****" + phone[-4:]
+            log("🔑 使用保存的账号每日重新登录（%s）..." % masked_phone)
             try:
-                data = c._app("web/user/current/details", method="GET")
-                name = (data or {}).get("displayName", "")
-                pts = ((data or {}).get("pointAccount") or {}).get("payableBalance")
-                log("👤 账号: %s" % name)
-                log("💰 当前积分: %s" % pts)
+                # SDK 的 login 会复用固定 deviceId，并自动保存新 token/refreshToken
+                c.login(phone, password)
+                log("✅ 每日登录成功，全新 token=%s…" % c.session.app.get("accessToken", "")[:4])
+            except Exception as e:
+                log("❌ 自动登录失败: %s" % str(e)[:150])
                 with _task_lock:
-                    cfg = load_cfg(); cfg["points"] = str(pts); save_cfg(cfg)
-            except Exception as e:
-                log("⚠ 查积分失败: %s" % str(e)[:150])
-
-            # 2. 签到
-            try:
-                d = c._app("web/event/trigger", {"eventCode": "SJ10002"})
-                log("✅ 签到成功: %s" % (d if d is not None else "(服务已处理)"))
-                sign_ok = True
-            except AuthenticationError:
-                log("签到遇 401，refresh 后重试…")
-                try:
-                    c.refresh_app_token()
-                    c._app("web/event/trigger", {"eventCode": "SJ10002"})
-                    log("✅ 签到成功（续期后）")
-                    sign_ok = True
-                except Exception as e:
-                    log("❌ 签到失败（续期后）: %s" % str(e)[:150]); sign_ok = False
-            except Exception as e:
-                log("❌ 签到失败: %s" % str(e)[:150]); sign_ok = False
-
-            # 3. 分享（取文章 → 分享×2 → 领奖）
-            share_ok = False
-            try:
-                arts_data = c._app("web/community/recommend/contents", method="GET",
-                                   query={"pageNo": 1, "pageSize": 10})
-                # SDK 的 _app 返回的是 data 字段；可能是 list 或 {"data":[...]}，都兼容
-                if isinstance(arts_data, list):
-                    arts = arts_data
-                elif isinstance(arts_data, dict):
-                    arts = arts_data.get("data", [])
-                    if isinstance(arts, dict):
-                        arts = arts.get("data", [])
-                else:
-                    arts = []
-                log("📄 获取到推荐文章 %d 篇" % len(arts))
-                shared = 0
-                for a in arts[:2]:
-                    # 文章 id 可能在 a.content.id 或 a.id
-                    cid = (a.get("content") or {}).get("id") if isinstance(a, dict) else None
-                    aid = str(cid or (a.get("id", "") if isinstance(a, dict) else ""))
-                    if not aid:
-                        log("⚠ 跳过无 id 的文章项: %s" % str(a)[:60])
-                        continue
-                    try:
-                        c._app("web/community/contents/%s/share" % aid, {"contentId": aid})
-                        c._app("web/event/trigger", {"eventCode": "SJ10003"})
-                        shared += 1
-                        log("✅ 分享成功: 文章 %s" % aid)
-                    except Exception as e:
-                        log("⚠ 分享文章 %s 失败: %s" % (aid, str(e)[:100]))
-                    time.sleep(1)
-                share_ok = shared > 0
-                log("📤 分享完成: %d/2" % shared)
-            except Exception as e:
-                log("⚠ 分享环节失败: %s | 原始数据: %s" % (str(e)[:150], str(arts_data)[:100] if 'arts_data' in dir() else '无'))
-
-            # 4. 再查积分（看变化）
-            try:
-                data = c._app("web/user/current/details", method="GET")
-                pts = ((data or {}).get("pointAccount") or {}).get("payableBalance")
-                log("💰 完成后积分: %s" % pts)
-                with _task_lock:
-                    cfg = load_cfg(); cfg["points"] = str(pts); save_cfg(cfg)
-            except Exception:
-                pass
-
-            ok_all = sign_ok
-            log("—— 任务结束（签到%s） ——" % ("成功" if sign_ok else "失败"))
+                    _task["running"] = False
+                    _task["ok"] = False
+                return
+        elif not c.restore():
+            log("❌ 未配置账号密码，也未登录，请先在界面输入手机号+密码")
             with _task_lock:
-                cfg = load_cfg()
-                cfg["last_run"] = time.strftime("%Y-%m-%d %H:%M:%S")
-                cfg["last_result"] = ("成功" if ok_all else "失败") + ("，分享OK" if share_ok else "")
-                if ok_all:
-                    cfg["last_sign_date"] = time.strftime("%Y-%m-%d")
-                save_cfg(cfg)
+                _task["running"] = False
+            return
+        else:
+            log("⚠ 未保存账号密码，沿用当前会话（可能过期）")
+
+        log("—— 开始执行任务 ——")
+        _ensure(c)
+        # 1. 查资料 + 积分
+        try:
+            data = c._app("web/user/current/details", method="GET")
+            name = (data or {}).get("displayName", "")
+            pts = ((data or {}).get("pointAccount") or {}).get("payableBalance")
+            log("👤 账号: %s" % name)
+            log("💰 当前积分: %s" % pts)
+            with _task_lock:
+                cfg = load_cfg(); cfg["points"] = str(pts); save_cfg(cfg)
+        except Exception as e:
+            log("⚠ 查积分失败: %s" % str(e)[:150])
+
+        # 2. 签到
+        try:
+            d = c._app("web/event/trigger", {"eventCode": "SJ10002"})
+            log("✅ 签到成功: %s" % (d if d is not None else "(服务已处理)"))
+            sign_ok = True
+        except AuthenticationError:
+            log("签到遇 401，refresh 后重试…")
+            try:
+                c.refresh_app_token()
+                c._app("web/event/trigger", {"eventCode": "SJ10002"})
+                log("✅ 签到成功（续期后）")
+                sign_ok = True
+            except Exception as e:
+                log("❌ 签到失败（续期后）: %s" % str(e)[:150]); sign_ok = False
+        except Exception as e:
+            log("❌ 签到失败: %s" % str(e)[:150]); sign_ok = False
+
+        # 3. 分享（取文章 → 分享×2 → 领奖）
+        share_ok = False
+        try:
+            arts_data = c._app("web/community/recommend/contents", method="GET",
+                               query={"pageNo": 1, "pageSize": 10})
+            # SDK 的 _app 返回的是 data 字段；可能是 list 或 {"data":[...]}，都兼容
+            if isinstance(arts_data, list):
+                arts = arts_data
+            elif isinstance(arts_data, dict):
+                arts = arts_data.get("data", [])
+                if isinstance(arts, dict):
+                    arts = arts.get("data", [])
+            else:
+                arts = []
+            log("📄 获取到推荐文章 %d 篇" % len(arts))
+            shared = 0
+            for a in arts[:2]:
+                # 文章 id 可能在 a.content.id 或 a.id
+                cid = (a.get("content") or {}).get("id") if isinstance(a, dict) else None
+                aid = str(cid or (a.get("id", "") if isinstance(a, dict) else ""))
+                if not aid:
+                    log("⚠ 跳过无 id 的文章项: %s" % str(a)[:60])
+                    continue
+                try:
+                    c._app("web/community/contents/%s/share" % aid, {"contentId": aid})
+                    c._app("web/event/trigger", {"eventCode": "SJ10003"})
+                    shared += 1
+                    log("✅ 分享成功: 文章 %s" % aid)
+                except Exception as e:
+                    log("⚠ 分享文章 %s 失败: %s" % (aid, str(e)[:100]))
+                time.sleep(1)
+            share_ok = shared > 0
+            log("📤 分享完成: %d/2" % shared)
+        except Exception as e:
+            log("⚠ 分享环节失败: %s | 原始数据: %s" % (str(e)[:150], str(arts_data)[:100] if 'arts_data' in dir() else '无'))
+
+        # 4. 再查积分（看变化）
+        try:
+            data = c._app("web/user/current/details", method="GET")
+            pts = ((data or {}).get("pointAccount") or {}).get("payableBalance")
+            log("💰 完成后积分: %s" % pts)
+            with _task_lock:
+                cfg = load_cfg(); cfg["points"] = str(pts); save_cfg(cfg)
+        except Exception:
+            pass
+
+        ok_all = sign_ok
+        result_text = ("成功" if ok_all else "失败") + ("，分享OK" if share_ok else "")
+        log("—— 任务结束（签到%s） ——" % result_text)
+        with _task_lock:
+            cfg = load_cfg()
+            cfg["last_run"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            cfg["last_result"] = result_text
+            if ok_all:
+                cfg["last_sign_date"] = time.strftime("%Y-%m-%d")
+            save_cfg(cfg)
+        # 推送通知
+        notify("奇瑞签到 %s" % ("✅成功" if ok_all else "❌失败"),
+               "结果: %s\n积分: %s\n时间: %s" % (
+                   result_text, cfg.get("points", "-"), time.strftime("%Y-%m-%d %H:%M:%S")))
     except Exception as e:
         log("❌ 任务异常: %s" % str(e)[:200])
         log(traceback.format_exc()[-500:])
@@ -262,10 +338,16 @@ class H(BaseHTTPRequestHandler):
             cfg=load_cfg()
             with _task_lock:
                 task={"running":_task["running"],"ok":_task["ok"]}
+            saved_phone = cfg.get("phone", "")
             self._send(200,{
                 "logged_in":bool(tok), "token4":tok[:4]+"…" if tok else "",
                 "has_refresh":bool(app.get("refreshToken")),
                 "device_id":(s.get("device_id") or "")[:8],
+                "account_saved":bool(cfg.get("phone") and cfg.get("password")),
+                "saved_phone":(saved_phone[:3]+"****"+saved_phone[-4:]) if saved_phone else "",
+                "webhook_set":bool(cfg.get("webhook_url")),
+                "webhook_url":cfg.get("webhook_url",""),
+                "webhook_type":cfg.get("webhook_type","auto"),
                 "points":cfg.get("points",""), "schedule":cfg.get("schedule"),
                 "enabled":cfg.get("enabled"), "last_run":cfg.get("last_run"),
                 "last_result":cfg.get("last_result"), "task":task,
@@ -285,7 +367,7 @@ class H(BaseHTTPRequestHandler):
                 if len(phone)!=11 or not phone.isdigit(): self._send(200,{"ok":False,"msg":"手机号不正确"});return
                 if not password: self._send(200,{"ok":False,"msg":"请输入奇瑞App登录密码"});return
                 t4=do_login(phone,password)
-                self._send(200,{"ok":True,"msg":"登录成功，之后自动保活","token4":t4})
+                self._send(200,{"ok":True,"msg":"登录成功，账号密码已保存，每天自动重新登录","token4":t4})
             elif p=="/api/signin":
                 force=bool(data.get("force"))
                 log("🖱 点击「%s」" % ("强制重签" if force else "立即签到"))
@@ -309,6 +391,21 @@ class H(BaseHTTPRequestHandler):
             elif p=="/api/ui-log":
                 log("🖱 点击「%s」" % str(data.get("action","按钮")))
                 self._send(200,{"ok":True})
+            elif p=="/api/webhook":
+                cfg=load_cfg()
+                cfg["webhook_url"]=str(data.get("webhook_url","")).strip()
+                cfg["webhook_type"]=str(data.get("webhook_type","auto")).strip() or "auto"
+                save_cfg(cfg)
+                log("💾 Webhook 已%s（类型:%s）" % (
+                    "配置" if cfg["webhook_url"] else "清空", cfg["webhook_type"]))
+                self._send(200,{"ok":True})
+            elif p=="/api/webhook/test":
+                cfg=load_cfg()
+                if not cfg.get("webhook_url"):
+                    self._send(200,{"ok":False,"msg":"请先填写 Webhook 地址"}); return
+                log("🖱 点击「测试通知」")
+                ok=notify("奇瑞签到 🧪 测试", "这是一条测试通知，收到即配置成功。")
+                self._send(200,{"ok":ok,"msg":"测试通知已发送" if ok else "发送失败，请看日志"})
             else: self._send(404,{"error":"not found"})
         except Exception as e:
             self._send(200,{"ok":False,"msg":str(e)[:250]})
