@@ -2,6 +2,19 @@
 
 奇瑞汽车 App 每日自动签到 / 分享领积分，带 Web UI，支持飞牛 NAS Docker 部署。
 
+由于奇瑞更新了积分获取规则，以前的获取积分目前只剩下一条了
+
+| 任务 | 历史规则 | 现状规则 | 状态 | 
+|---|---|---|---|
+| 连续签到 | +随机积分 | 无积分，连续签到抽奖 | ✅ 已支持 |
+| 分享帖子 | +1/次，上限2分/天 | +1/次，上限2分/天 | ✅ 已支持 |
+| 发视频帖 | +10/条，上限20分/天 | 已下架 | 不支持 |
+| 评论加精 | +20/条，无上限 | +20/条，无上限 | 无法支持，需官方审核 |
+| 帖子被推荐 | +200/条，无上限 | +200/条，无上限 | 无法支持，需官方审核 |
+| 发表优质帖 | +30/条，无上限 | +30/条，无上限 | 无法支持，需官方审核 |
+| 客户之声 | +100/条，无上限 | +100/条，无上限 | 无法支持，需官方审核 |
+| 帖子加精 | +500/条，上限1500分/天 | +500/条，上限1500分/天 | 无法支持，需官方审核 |
+
 > **登录一次长期有效**：使用 [chery-cloud-sdk](https://github.com/q10283245/chery-cloud-sdk) 的密码登录 + refreshToken 自动续期，无需抓包、无需每天重新登录。
 
 ## 功能
@@ -73,9 +86,10 @@ python service.py
 
 ## 自愿赞赏
 
-如果愿意可以进行赞赏、完全自愿，后续有可能会支持视频分享链路
-<img width="1263" height="1719" alt="image" src="https://github.com/user-attachments/assets/d83cc05f-29cc-41a5-9b1e-cb08c1172aea" />
-<img width="1170" height="1755" alt="image" src="https://github.com/user-attachments/assets/0b1dac92-aee1-4073-a719-e087bad5534a" />
+如果愿意可以进行赞赏、完全自愿。
+
+<img width="300" height="500" alt="image" src="https://github.com/user-attachments/assets/d83cc05f-29cc-41a5-9b1e-cb08c1172aea" />
+<img width="300" height="500" alt="image" src="https://github.com/user-attachments/assets/0b1dac92-aee1-4073-a719-e087bad5534a" />
 
 ## 第三方许可
 
