@@ -71,6 +71,12 @@ python service.py
 
 本项目仅供个人学习研究使用，用于自动化自己账号的签到。使用产生的一切后果由使用者自行承担。请遵守奇瑞汽车的用户协议。
 
+## 自愿赞赏
+
+如果愿意可以进行赞赏、完全自愿，后续有可能会支持视频分享链路
+<img width="1263" height="1719" alt="image" src="https://github.com/user-attachments/assets/d83cc05f-29cc-41a5-9b1e-cb08c1172aea" />
+<img width="1170" height="1755" alt="image" src="https://github.com/user-attachments/assets/0b1dac92-aee1-4073-a719-e087bad5534a" />
+
 ## 第三方许可
 
 本项目核心协议能力来自 [**chery-cloud-sdk**](https://github.com/q10283245/chery-cloud-sdk)（作者 [q10283245](https://github.com/q10283245)），采用 **MIT License**，源码位于 `vendor/chery_vehicle_sdk/`，其许可证见 `vendor/chery_vehicle_sdk/LICENSE`。
